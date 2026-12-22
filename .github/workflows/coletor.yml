@@ -1,0 +1,42 @@
+name: Coletor PNCP
+
+# Agendamento: segunda a sexta às 10:00 UTC (07:00 em America/Sao_Paulo).
+# O botão "Atualizar agora" do painel dispara o mesmo workflow via workflow_dispatch.
+on:
+  schedule:
+    - cron: "0 10 * * 1-5"
+  workflow_dispatch:
+
+# Uma execução por vez: se já houver uma rodando, a próxima espera na fila.
+concurrency:
+  group: coletor-pncp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Preparar Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci --no-audit --no-fund
+
+      - name: Executar coletor
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PNCP_ORIGEM: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}
+          PNCP_ORCAMENTO_MS: "900000"
+        run: npm run coletor

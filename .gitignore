@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+.env
+.env*.local
+*.tsbuildinfo
+cache
+files
+next-env.d.ts
+.DS_Store
+preencher-github.txt
