@@ -4,8 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const ITENS = [
-  { href: "/perfil", rotulo: "Perfis de busca" },
+  { href: "/painel", rotulo: "Painel" },
+  { href: "/oportunidades", rotulo: "Oportunidades" },
   { href: "/documentos", rotulo: "Documentos" },
+  { href: "/notificacoes", rotulo: "Notificações" },
+  { href: "/perfil", rotulo: "Perfis" },
   { href: "/atualizacoes", rotulo: "Atualizações" },
 ];
 

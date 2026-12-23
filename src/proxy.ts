@@ -32,8 +32,11 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const protegida =
+    request.nextUrl.pathname.startsWith("/painel") ||
+    request.nextUrl.pathname.startsWith("/oportunidades") ||
     request.nextUrl.pathname.startsWith("/perfil") ||
     request.nextUrl.pathname.startsWith("/documentos") ||
+    request.nextUrl.pathname.startsWith("/notificacoes") ||
     request.nextUrl.pathname.startsWith("/atualizacoes");
 
   if (!user && protegida) {
@@ -47,5 +50,12 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/perfil/:path*", "/documentos/:path*", "/atualizacoes/:path*"],
+  matcher: [
+    "/painel/:path*",
+    "/oportunidades/:path*",
+    "/perfil/:path*",
+    "/documentos/:path*",
+    "/notificacoes/:path*",
+    "/atualizacoes/:path*",
+  ],
 };

@@ -38,5 +38,5 @@ export async function login(
     return { error: "Não foi possível entrar agora. Tente novamente em instantes." };
   }
 
-  redirect("/perfil");
+  redirect("/painel");
 }

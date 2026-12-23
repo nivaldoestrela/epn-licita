@@ -21,6 +21,7 @@ import { criarClienteBanco, exigir, type ClienteBanco } from "./banco.ts";
 import { ClientePncp, OrcamentoEsgotado, type ItemArquivo, type ItemPncp, type RespostaLista } from "./pncp.ts";
 import { recalcularPerfisSemMatches, recalcularPontuacoes } from "../../src/lib/matches.ts";
 import { CATEGORIAS_PRIORITARIAS } from "../../src/lib/documentos.ts";
+import { gerarNotificacoesDaExecucao } from "../../src/lib/notificacoes.ts";
 import { CopiaDocumentos, type DocumentoCopiavel } from "./armazenamento.ts";
 import {
   camposAlterados,
@@ -362,6 +363,11 @@ async function principal(): Promise<number> {
   const filaSet = new Set<string>(estado.fila_docs);
   // Oportunidades novas ou alteradas nesta execução: recebem pontuação no fim da execução.
   const idsParaPontuar = new Set<string>();
+  // Eventos desta execução que geram notificações internas (Fase 7) após a pontuação.
+  const idsNovosParaNotificar = new Set<string>();
+  const idsAlteradosParaNotificar = new Set<string>();
+  const idsDocsNovosParaNotificar = new Set<string>();
+  const idsDocsSubstituidosParaNotificar = new Set<string>();
 
   function registrarErro(mensagem: string): void {
     errosCount += 1;
@@ -439,7 +445,10 @@ async function principal(): Promise<number> {
       "buscar ids das novas oportunidades",
     );
     const idPorNumero = new Map(ids.map((i) => [i.numero_controle_pncp, i.id]));
-    for (const id of idPorNumero.values()) idsParaPontuar.add(id);
+    for (const id of idPorNumero.values()) {
+      idsParaPontuar.add(id);
+      idsNovosParaNotificar.add(id);
+    }
 
     const eventos = linhas
       .map((l) => {
@@ -474,6 +483,7 @@ async function principal(): Promise<number> {
       .eq("id", existente.id);
     if (upd.error) throw new Error(`atualizar oportunidade ${existente.numero_controle_pncp}: ${upd.error.message}`);
     idsParaPontuar.add(existente.id);
+    idsAlteradosParaNotificar.add(existente.id);
 
     const ev = await banco.from("opportunity_history").insert({
       opportunity_id: existente.id,
@@ -752,6 +762,7 @@ async function principal(): Promise<number> {
           hash,
           visto_em: agora,
         });
+        idsDocsSubstituidosParaNotificar.add(oportunidade.id);
         eventos.push({
           opportunity_id: oportunidade.id,
           tipo_evento: "documento_substituido",
@@ -781,6 +792,7 @@ async function principal(): Promise<number> {
             hash,
             visto_em: agora,
           });
+          idsDocsNovosParaNotificar.add(oportunidade.id);
           eventos.push({
             opportunity_id: oportunidade.id,
             tipo_evento: "documento_novo",
@@ -979,6 +991,27 @@ async function principal(): Promise<number> {
     }
   } catch (erro) {
     registrarErro(`pontuacao: ${mensagemErro(erro)}`);
+  }
+
+  // ---- 8.2 Notificações internas (Fase 7) -------------------------------------
+  // Só para oportunidades com match nível A/B: novas, alteradas, documentos novos/substituídos.
+  try {
+    if (
+      idsNovosParaNotificar.size > 0 ||
+      idsAlteradosParaNotificar.size > 0 ||
+      idsDocsNovosParaNotificar.size > 0 ||
+      idsDocsSubstituidosParaNotificar.size > 0
+    ) {
+      const notificadas = await gerarNotificacoesDaExecucao(banco, {
+        novos: [...idsNovosParaNotificar],
+        alterados: [...idsAlteradosParaNotificar],
+        docsNovos: [...idsDocsNovosParaNotificar],
+        docsSubstituidos: [...idsDocsSubstituidosParaNotificar],
+      });
+      if (notificadas > 0) log(`[notificacoes] ${notificadas} notificação(ões) interna(s) criada(s)`);
+    }
+  } catch (erro) {
+    registrarErro(`notificacoes: ${mensagemErro(erro)}`);
   }
 
   // Resultado final da execução (definido depois da pontuação, para contar seus erros).

@@ -27,7 +27,7 @@ export default async function PainelLayout({ children }: { children: ReactNode }
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
           <div className="flex items-center gap-6">
-            <BrandLogo href="/perfil" />
+            <BrandLogo href="/painel" />
             <PainelNav />
           </div>
 
