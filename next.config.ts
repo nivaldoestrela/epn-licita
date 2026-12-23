@@ -9,6 +9,8 @@ const devOrigins =
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // unpdf (PDF.js) roda no servidor sem ser empacotado pelo Next.
+  serverExternalPackages: ["unpdf"],
   ...(devOrigins.length > 0
     ? {
         allowedDevOrigins: devOrigins,

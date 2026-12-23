@@ -75,6 +75,73 @@ export async function abrirComNome(doc: DocumentoArmazenado): Promise<DocumentoA
   }
 }
 
+export type DocumentoParaBaixar = {
+  sequencial_documento: number;
+  titulo: string | null;
+  tipo_documento_nome: string | null;
+  url_oficial: string | null;
+  storage_path: string | null;
+};
+
+export type DownloadDocumento = { bytes: Uint8Array; contentType: string } | { erro: string };
+
+// Baixa o documento inteiro em memória (cópia local no Storage ou fonte oficial),
+// respeitando o limite de tamanho. Usado pela IA documental (Fase 8).
+export async function baixarBytesDocumento(
+  doc: DocumentoParaBaixar,
+  limiteBytes: number,
+): Promise<DownloadDocumento> {
+  if (doc.storage_path) {
+    const servico = criarClienteServico();
+    if (servico) {
+      try {
+        const { data, error } = await servico.storage.from(BUCKET_DOCUMENTOS).download(doc.storage_path);
+        if (!error && data) {
+          if (data.size > limiteBytes) {
+            return { erro: `Cópia local maior que o limite de ${Math.round(limiteBytes / (1024 * 1024))} MB.` };
+          }
+          return { bytes: new Uint8Array(await data.arrayBuffer()), contentType: data.type || "application/octet-stream" };
+        }
+      } catch {
+        // Sem cópia local acessível: tenta a fonte oficial.
+      }
+    }
+  }
+  if (!doc.url_oficial) return { erro: "Sem cópia local acessível e sem URL oficial." };
+  try {
+    const resposta = await fetch(doc.url_oficial, {
+      headers: { accept: "*/*" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+    });
+    if (!resposta.ok) {
+      await resposta.body?.cancel().catch(() => undefined);
+      return { erro: `A fonte oficial respondeu HTTP ${resposta.status}.` };
+    }
+    const tamanhoDeclarado = Number(resposta.headers.get("content-length") ?? "0");
+    if (Number.isFinite(tamanhoDeclarado) && tamanhoDeclarado > limiteBytes) {
+      await resposta.body?.cancel().catch(() => undefined);
+      return { erro: `Arquivo maior que o limite de ${Math.round(limiteBytes / (1024 * 1024))} MB.` };
+    }
+    const buffer = await resposta.arrayBuffer();
+    if (buffer.byteLength > limiteBytes) {
+      return { erro: `Arquivo maior que o limite de ${Math.round(limiteBytes / (1024 * 1024))} MB.` };
+    }
+    return {
+      bytes: new Uint8Array(buffer),
+      contentType: resposta.headers.get("content-type") ?? "application/octet-stream",
+    };
+  } catch (erro) {
+    const nome = (erro as { name?: string })?.name ?? "";
+    return {
+      erro:
+        nome === "TimeoutError" || nome === "AbortError"
+          ? "Tempo esgotado ao baixar o arquivo da fonte oficial."
+          : "Falha de rede ao baixar o arquivo da fonte oficial.",
+    };
+  }
+}
+
 // Cabeçalho Content-Disposition com nome em UTF-8 e fallback ASCII.
 export function cabecalhoAnexo(nome: string): string {
   const ascii = nome

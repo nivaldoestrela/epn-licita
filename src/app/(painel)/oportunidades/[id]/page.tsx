@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatarDataHora, formatarMoeda, formatarPontuacao } from "@/lib/formato";
 import { ROTULOS_STATUS_DOCUMENTO, type StatusDocumento } from "@/lib/documentos";
 import { ROTULOS_DECISAO, ROTULOS_STATUS_ANALISE } from "@/lib/oportunidades-consulta";
+import { AnaliseIA, type AnaliseExibida } from "@/components/analise-ia";
 import {
   adicionarLembrete,
   alternarFavorito,
@@ -138,6 +139,7 @@ export default async function OportunidadePage({
     { data: decisaoData },
     { data: lembretesData },
     { data: historicoData },
+    { data: iaData },
   ] = await Promise.all([
     supabase.from("search_profiles").select("id, nome").order("criado_em", { ascending: true }),
     supabase
@@ -172,6 +174,12 @@ export default async function OportunidadePage({
       .eq("opportunity_id", id)
       .order("criado_em", { ascending: false })
       .limit(50),
+    supabase
+      .from("ai_analyses")
+      .select("id, status, modelo, resultado, tokens, criado_em")
+      .eq("opportunity_id", id)
+      .order("criado_em", { ascending: false })
+      .limit(5),
   ]);
 
   const perfis = (perfisData ?? []) as Array<{ id: string; nome: string }>;
@@ -185,6 +193,12 @@ export default async function OportunidadePage({
   const decisaoAtual = ((decisaoData ?? []) as Array<{ decisao: string; justificativa: string | null }>)[0] ?? null;
   const lembretes = (lembretesData ?? []) as Lembrete[];
   const historico = (historicoData ?? []) as Evento[];
+  const analisesIA = (iaData ?? []) as AnaliseExibida[];
+  const analiseConcluida = analisesIA.find((a) => a.status === "concluida") ?? null;
+  const primeiraErro = analisesIA.find((a) => a.status === "erro") ?? null;
+  const ultimoErroVisivel =
+    primeiraErro && (!analiseConcluida || primeiraErro.criado_em > analiseConcluida.criado_em) ? primeiraErro : null;
+  const iaConfigurada = Boolean(process.env.GEMINI_API_KEY?.trim());
   const documentosAtuais = documentos.filter((d) => d.status === "novo" || d.status === "baixado");
   const agoraIso = new Date().toISOString();
   const linkVoltar = perfilSelecionado
@@ -403,6 +417,15 @@ export default async function OportunidadePage({
             </table>
           </div>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+        <AnaliseIA
+          oportunidadeId={opp.id}
+          configurada={iaConfigurada}
+          analiseConcluida={analiseConcluida}
+          ultimoErro={ultimoErroVisivel}
+        />
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
