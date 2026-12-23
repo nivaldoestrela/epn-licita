@@ -99,8 +99,9 @@ export default async function AtualizacoesPage() {
           Atualizações
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          O coletor busca novas oportunidades no PNCP de segunda a sexta às 07h00 (horário de
-          Brasília). Use o botão para pedir uma coleta agora e acompanhe o resultado abaixo.
+          O coletor busca novas oportunidades no PNCP de segunda a sexta às 23h30 (horário de
+          Brasília). Assim, tudo o que foi publicado ao longo do dia aparece na manhã seguinte. Use
+          o botão para pedir uma coleta agora e acompanhe o resultado abaixo.
         </p>
       </div>
 

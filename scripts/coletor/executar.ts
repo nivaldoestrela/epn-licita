@@ -19,6 +19,7 @@
 import { carregarEnvLocal, numeroEnv } from "./config.ts";
 import { criarClienteBanco, exigir, type ClienteBanco } from "./banco.ts";
 import { ClientePncp, OrcamentoEsgotado, type ItemArquivo, type ItemPncp, type RespostaLista } from "./pncp.ts";
+import { recalcularPerfisSemMatches, recalcularPontuacoes } from "../../src/lib/matches.ts";
 import {
   camposAlterados,
   classificarDocumento,
@@ -345,6 +346,8 @@ async function principal(): Promise<number> {
   const vistosPublicacao = new Set<string>();
   const vistosAtualizacao = new Set<string>();
   const filaSet = new Set<string>(estado.fila_docs);
+  // Oportunidades novas ou alteradas nesta execução: recebem pontuação no fim da execução.
+  const idsParaPontuar = new Set<string>();
 
   function registrarErro(mensagem: string): void {
     errosCount += 1;
@@ -422,6 +425,7 @@ async function principal(): Promise<number> {
       "buscar ids das novas oportunidades",
     );
     const idPorNumero = new Map(ids.map((i) => [i.numero_controle_pncp, i.id]));
+    for (const id of idPorNumero.values()) idsParaPontuar.add(id);
 
     const eventos = linhas
       .map((l) => {
@@ -455,6 +459,7 @@ async function principal(): Promise<number> {
       .update({ ...row, ultima_alteracao_em: isoAgora() })
       .eq("id", existente.id);
     if (upd.error) throw new Error(`atualizar oportunidade ${existente.numero_controle_pncp}: ${upd.error.message}`);
+    idsParaPontuar.add(existente.id);
 
     const ev = await banco.from("opportunity_history").insert({
       opportunity_id: existente.id,
@@ -913,6 +918,34 @@ async function principal(): Promise<number> {
       }
     }
 
+  } catch (erro) {
+    if (erro instanceof OrcamentoEsgotado) {
+      log(`[tempo] orçamento de ${Math.round(ORCAMENTO_MS / 1000)}s atingido; a próxima execução retoma daqui`);
+    } else {
+      fatal = mensagemErro(erro);
+      registrarErro(`fatal: ${fatal}`);
+      trabalhoPendente = false;
+    }
+  }
+
+  // ---- 8.1 Pontuação (Fase 5) -------------------------------------------------
+  // Roda mesmo quando o tempo do PNCP acabou: pontua as oportunidades novas/alteradas
+  // desta execução e dá o cálculo completo a perfis ativos que ainda não têm matches.
+  try {
+    if (idsParaPontuar.size > 0) {
+      const r = await recalcularPontuacoes(banco, { oportunidadeIds: [...idsParaPontuar] });
+      log(`[pontuacao] ${r.matches} matches gravados para ${r.oportunidades} oportunidade(s) e ${r.perfis} perfil(is) ativo(s)`);
+    }
+    const semMatches = await recalcularPerfisSemMatches(banco);
+    if (semMatches.matches > 0) {
+      log(`[pontuacao] ${semMatches.perfis} perfil(is) sem matches: ${semMatches.matches} matches gravados`);
+    }
+  } catch (erro) {
+    registrarErro(`pontuacao: ${mensagemErro(erro)}`);
+  }
+
+  // Resultado final da execução (definido depois da pontuação, para contar seus erros).
+  if (!fatal) {
     const pendentes =
       Object.values(estado.publicacao).some((p) => !p.concluido) ||
       Object.values(estado.atualizacao).some((p) => !p.concluido) ||
@@ -921,21 +954,17 @@ async function principal(): Promise<number> {
     trabalhoPendente = pendentes;
 
     if (!pendentes && errosCount === 0) statusFinal = "sucesso";
-    else if (registrosLidos > 0 || novos > 0 || alterados > 0 || estado.fila_docs.length > 0) statusFinal = "parcial";
+    else if (
+      registrosLidos > 0 ||
+      novos > 0 ||
+      alterados > 0 ||
+      estado.fila_docs.length > 0 ||
+      estado.etapa !== "publicacao"
+    )
+      statusFinal = "parcial";
     else statusFinal = "erro";
-  } catch (erro) {
-    if (erro instanceof OrcamentoEsgotado) {
-      statusFinal =
-        registrosLidos > 0 || novos > 0 || alterados > 0 || estado.etapa !== "publicacao" || estado.fila_docs.length > 0
-          ? "parcial"
-          : "erro";
-      log(`[tempo] orçamento de ${Math.round(ORCAMENTO_MS / 1000)}s atingido; a próxima execução retoma daqui`);
-    } else {
-      fatal = mensagemErro(erro);
-      registrarErro(`fatal: ${fatal}`);
-      trabalhoPendente = false;
-      statusFinal = registrosLidos > 0 || novos > 0 || alterados > 0 ? "parcial" : "erro";
-    }
+  } else {
+    statusFinal = registrosLidos > 0 || novos > 0 || alterados > 0 ? "parcial" : "erro";
   }
 
   // ---- 9. Fechar o registro da execução --------------------------------------

@@ -66,7 +66,7 @@ export default async function PainelLayout({ children }: { children: ReactNode }
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-col gap-1 px-5 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>EPN Licita · dados públicos oficiais do PNCP</p>
-          <p>Alterações no perfil valem para a próxima filtragem das oportunidades.</p>
+          <p>Alterações no perfil recalculam a pontuação das oportunidades na hora.</p>
         </div>
       </footer>
     </div>

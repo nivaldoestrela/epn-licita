@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { criarClienteServico, recalcularPerfil } from "@/lib/matches";
 import {
   dividirLista,
   PESOS_PADRAO,
@@ -148,5 +149,27 @@ export async function atualizarPerfil(
   }
 
   revalidatePath("/perfil");
-  return { status: "ok", message: "Perfil salvo. As mudanças já valem para a próxima filtragem." };
+
+  // Recalcula a pontuação de todas as oportunidades com os novos critérios do perfil.
+  const servico = criarClienteServico();
+  if (!servico) {
+    return {
+      status: "ok",
+      message:
+        "Perfil salvo. A pontuação será recalculada na próxima coleta (falta SUPABASE_SERVICE_ROLE_KEY no servidor).",
+    };
+  }
+
+  try {
+    const recalculado = await recalcularPerfil(servico, id);
+    return {
+      status: "ok",
+      message: `Perfil salvo. ${recalculado.oportunidades} oportunidade(s) repontuada(s) com os novos critérios.`,
+    };
+  } catch {
+    return {
+      status: "ok",
+      message: "Perfil salvo, mas o recálculo falhou agora. Ele será refeito na próxima coleta.",
+    };
+  }
 }

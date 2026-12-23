@@ -1,10 +1,11 @@
 name: Coletor PNCP
 
-# Agendamento: segunda a sexta às 10:00 UTC (07:00 em America/Sao_Paulo).
+# Agendamento: segunda a sexta às 23:30 em America/Sao_Paulo.
+# Em UTC isso é 02:30 do dia seguinte (terça a sábado), por isso "30 2 * * 2-6".
 # O botão "Atualizar agora" do painel dispara o mesmo workflow via workflow_dispatch.
 on:
   schedule:
-    - cron: "0 10 * * 1-5"
+    - cron: "30 2 * * 2-6"
   workflow_dispatch:
 
 # Uma execução por vez: se já houver uma rodando, a próxima espera na fila.

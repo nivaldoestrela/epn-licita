@@ -9,3 +9,4 @@ files
 next-env.d.ts
 .DS_Store
 preencher-github.txt
+valores-secrets-supabase.txt
