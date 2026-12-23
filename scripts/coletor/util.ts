@@ -219,41 +219,8 @@ export function camposAlterados(
 // Documentos
 // ---------------------------------------------------------------------------
 
-export type CategoriaDocumento =
-  | "Edital"
-  | "TR"
-  | "ETP"
-  | "Projeto Básico/Executivo"
-  | "Anexo"
-  | "Planilha"
-  | "Minuta"
-  | "Modelo"
-  | "Complementar"
-  | "Retificação"
-  | "Comunicado"
-  | "Outro";
-
-// Classificação por palavra-chave no tipo oficial + título (texto normalizado).
-export function classificarDocumento(
-  titulo: string | null | undefined,
-  tipo: string | null | undefined,
-): CategoriaDocumento {
-  const texto = normalizarTexto(`${tipo ?? ""} ${titulo ?? ""}`);
-  if (!texto) return "Outro";
-
-  if (/retifica|errata/.test(texto)) return "Retificação";
-  if (/comunicado|esclarecimento|impugna|adjudica|homologa|resultado|aviso de/.test(texto)) return "Comunicado";
-  if (/termo de referencia|\btr\b/.test(texto)) return "TR";
-  if (/estudo tecnico|\betp\b/.test(texto)) return "ETP";
-  if (/projeto basico|projeto executivo/.test(texto)) return "Projeto Básico/Executivo";
-  if (/minuta|contrato|ata de registro|termo de adesao/.test(texto)) return "Minuta";
-  if (/\bedital\b/.test(texto)) return "Edital";
-  if (/planilha|orcamento|quantidad|custo|preco|composicao/.test(texto)) return "Planilha";
-  if (/anexo|apendice/.test(texto)) return "Anexo";
-  if (/modelo|declaracao|proposta|credenciamento/.test(texto)) return "Modelo";
-  if (/complementar|informac/.test(texto)) return "Complementar";
-  return "Outro";
-}
+// Classificação e tipos de documento ficam em src/lib/documentos.ts (usados também pelo painel).
+export { classificarDocumento, type CategoriaDocumento } from "../../src/lib/documentos.ts";
 
 export type DocumentoOficial = {
   sequencial: number;

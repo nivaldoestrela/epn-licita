@@ -20,6 +20,8 @@ import { carregarEnvLocal, numeroEnv } from "./config.ts";
 import { criarClienteBanco, exigir, type ClienteBanco } from "./banco.ts";
 import { ClientePncp, OrcamentoEsgotado, type ItemArquivo, type ItemPncp, type RespostaLista } from "./pncp.ts";
 import { recalcularPerfisSemMatches, recalcularPontuacoes } from "../../src/lib/matches.ts";
+import { CATEGORIAS_PRIORITARIAS } from "../../src/lib/documentos.ts";
+import { CopiaDocumentos, type DocumentoCopiavel } from "./armazenamento.ts";
 import {
   camposAlterados,
   classificarDocumento,
@@ -177,6 +179,18 @@ async function principal(): Promise<number> {
   });
 
   const log = (linha: string) => console.log(linha);
+
+  // Cópia opcional dos documentos prioritários para o Storage grátis (Fase 6).
+  // PNCP_STORAGE_COPIAR=0 desliga; PNCP_STORAGE_LIMITE_MB define o teto de uso (padrão 850 MB).
+  const copiaDocumentos =
+    process.env.PNCP_STORAGE_COPIAR !== "0"
+      ? new CopiaDocumentos(
+          banco,
+          orcamentoFim,
+          Math.trunc(numeroEnv("PNCP_STORAGE_LIMITE_MB", 850)) * 1024 * 1024,
+          log,
+        )
+      : null;
 
   // ---- 1. Descobrir se há execução em andamento para retomar ---------------
   const ultimas = exigir<Array<Record<string, unknown>>>(
@@ -801,6 +815,29 @@ async function principal(): Promise<number> {
     if (eventos.length > 0) {
       const r = await banco.from("opportunity_history").insert(eventos);
       if (r.error) registrarErro(`inserir histórico de documentos: ${r.error.message}`);
+    }
+
+    // Cópia local dos documentos prioritários que ainda estão sem cópia no Storage.
+    if (copiaDocumentos && seqsOficiais.size > 0) {
+      try {
+        const semCopia = exigir<DocumentoCopiavel[]>(
+          await banco
+            .from("documents")
+            .select("id, sequencial_documento, titulo, tipo_documento_nome, categoria, url_oficial")
+            .eq("opportunity_id", oportunidade.id)
+            .eq("status", "novo")
+            .is("storage_path", null)
+            .in("sequencial_documento", [...seqsOficiais]),
+          "consultar documentos para cópia local",
+        );
+        const prioritarios = semCopia.filter((d) => CATEGORIAS_PRIORITARIAS.includes(d.categoria));
+        if (prioritarios.length > 0) {
+          const copiados = await copiaDocumentos.copiar(oportunidade.id, prioritarios);
+          if (copiados > 0) log(`[storage] ${copiados} documento(s) copiado(s) para o Storage (oportunidade ${oportunidade.id})`);
+        }
+      } catch (erro) {
+        registrarErro(`cópia local de documentos: ${mensagemErro(erro)}`);
+      }
     }
   }
 

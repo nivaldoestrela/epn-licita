@@ -33,6 +33,7 @@ export async function proxy(request: NextRequest) {
 
   const protegida =
     request.nextUrl.pathname.startsWith("/perfil") ||
+    request.nextUrl.pathname.startsWith("/documentos") ||
     request.nextUrl.pathname.startsWith("/atualizacoes");
 
   if (!user && protegida) {
@@ -46,5 +47,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/perfil/:path*", "/atualizacoes/:path*"],
+  matcher: ["/perfil/:path*", "/documentos/:path*", "/atualizacoes/:path*"],
 };

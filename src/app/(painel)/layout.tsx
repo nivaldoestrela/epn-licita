@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import Link from "next/link";
 import { BrandLogo } from "@/components/brand-logo";
+import { PainelNav } from "@/components/painel-nav";
 import { createClient } from "@/lib/supabase/server";
 import { sair } from "./actions";
 
@@ -28,20 +28,7 @@ export default async function PainelLayout({ children }: { children: ReactNode }
         <div className="mx-auto flex h-18 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
           <div className="flex items-center gap-6">
             <BrandLogo href="/perfil" />
-            <nav aria-label="Navegação do painel" className="hidden items-center gap-1 sm:flex">
-              <Link
-                href="/perfil"
-                className="rounded-full bg-petrol-50 px-3.5 py-1.5 text-sm font-semibold text-petrol-800"
-              >
-                Perfis de busca
-              </Link>
-              <Link
-                href="/atualizacoes"
-                className="rounded-full px-3.5 py-1.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-navy-900"
-              >
-                Atualizações
-              </Link>
-            </nav>
+            <PainelNav />
           </div>
 
           <div className="flex items-center gap-3">
