@@ -1,9 +1,10 @@
 // Conexão do coletor com o Supabase usando a chave service role (somente servidor/CI).
 import { createClient } from "@supabase/supabase-js";
+import { normalizarUrlSupabase } from "../../src/lib/supabase/env.ts";
 
 export function criarClienteBanco() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const chave = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const chave = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
   if (!url || !chave) {
     throw new Error(
@@ -11,7 +12,7 @@ export function criarClienteBanco() {
     );
   }
 
-  return createClient(url, chave, {
+  return createClient(normalizarUrlSupabase(url), chave, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
