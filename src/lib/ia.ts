@@ -8,7 +8,7 @@ export const VEREDITOS_IA: VereditoIA[] = ["Sim", "Analisar com cautela", "Não"
 export const NAO_IDENTIFICADO = "Não identificado no documento";
 
 // Modelo padrão da camada gratuita; pode ser trocado por GEMINI_MODEL sem mexer no código.
-export const MODELO_GEMINI_PADRAO = "gemini-3.8-flash";
+export const MODELO_GEMINI_PADRAO = "gemini-3.1-flash-lite";
 
 // Limites de tamanho da entrada (caracteres de texto extraído), para caber no contexto e no tempo da função.
 export const LIMITE_CARACTERES_TOTAL = 300_000;
