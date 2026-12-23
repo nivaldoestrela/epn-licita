@@ -7,7 +7,8 @@
 // Requer no ambiente (ou em .env.local):
 //   SUPABASE_URL (ou NEXT_PUBLIC_SUPABASE_URL) e SUPABASE_SERVICE_ROLE_KEY
 // Opcionais:
-//   PNCP_MODALIDADES=4,6,7,8      modalidades coletadas (primeiro ciclo)
+//   PNCP_MODALIDADES=4,6,7,8      modalidades coletadas (padrão: preferência dos perfis ativos;
+//                                 sem preferência, 4,6,7,8)
 //   PNCP_JANELA_DIAS=15           tamanho da janela do primeiro ciclo
 // Publicação é coletada um dia por vez (dataInicial = dataFinal = dia), filtrando
 // oportunidades adicionadas ao PNCP naquele dia; dias já concluídos não são relidos.
@@ -20,6 +21,7 @@ import { carregarEnvLocal, numeroEnv } from "./config.ts";
 import { criarClienteBanco, exigir, type ClienteBanco } from "./banco.ts";
 import { ClientePncp, OrcamentoEsgotado, type ItemArquivo, type ItemPncp, type RespostaLista } from "./pncp.ts";
 import { recalcularPerfisSemMatches, recalcularPontuacoes } from "../../src/lib/matches.ts";
+import { lerPreferencias } from "../../src/lib/perfis.ts";
 import { CATEGORIAS_PRIORITARIAS } from "../../src/lib/documentos.ts";
 import { gerarNotificacoesDaExecucao } from "../../src/lib/notificacoes.ts";
 import { CopiaDocumentos, type DocumentoCopiavel } from "./armazenamento.ts";
@@ -47,13 +49,28 @@ const TAMANHO_PAGINA = 50; // máximo aceito pela API (100+ retorna HTTP 400)
 const PAUSA_GRAVACAO_MS = 15000;
 const LIMITE_ERROS_REGISTRADOS = 100;
 
-function modalidadesDoAmbiente(): number[] {
-  const bruto = process.env.PNCP_MODALIDADES ?? "4,6,7,8";
-  const lista = bruto
-    .split(",")
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 20);
-  return [...new Set(lista)].sort((a, b) => a - b);
+// Modalidades a coletar: PNCP_MODALIDADES (se definido) > preferência dos perfis ativos >
+// padrão 4,6,7,8. A preferência fica em search_profiles.pesos.preferencias.modalidades.
+function modalidadesDoAmbiente(preferidas: number[] = []): number[] {
+  const bruto = (process.env.PNCP_MODALIDADES ?? "").trim();
+  if (bruto) {
+    const lista = bruto
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 20);
+    return [...new Set(lista)].sort((a, b) => a - b);
+  }
+  if (preferidas.length > 0) return [...new Set(preferidas)].sort((a, b) => a - b);
+  return [4, 6, 7, 8];
+}
+
+// Modalidades preferidas pelos perfis de busca ativos (união).
+async function modalidadesDosPerfisAtivos(base: ClienteBanco): Promise<number[]> {
+  const perfis = exigir<Array<{ pesos: unknown }>>(
+    await base.from("search_profiles").select("pesos").eq("ativo", true),
+    "consultar preferências dos perfis ativos",
+  );
+  return [...new Set(perfis.flatMap((p) => lerPreferencias(p.pesos).modalidades))];
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +228,6 @@ async function principal(): Promise<number> {
     const det = (ultima.detalhes ?? null) as Estado | null;
     if (det && det.em_andamento === true && det.etapa !== "concluida") {
       // A execução anterior não terminou: fecha o registro dela e continua o trabalho.
-      retomando = true;
       const agora = new Date();
       const iniciadoAnterior = new Date(String(ultima.iniciado_em));
       await banco
@@ -223,7 +239,20 @@ async function principal(): Promise<number> {
           detalhes: { ...det, em_andamento: false, ultima_escrita_em: agora.toISOString() },
         })
         .eq("id", ultima.id as string);
-      estado = normalizarEstado(det);
+      const estadoAnterior = normalizarEstado(det);
+      const preferidas = await modalidadesDosPerfisAtivos(banco);
+      const modalidadesAgora = modalidadesDoAmbiente(preferidas);
+      const modalidadesAntes = [...estadoAnterior.modalidades].sort((a, b) => a - b);
+      if (JSON.stringify(modalidadesAntes) === JSON.stringify(modalidadesAgora)) {
+        retomando = true;
+        estado = estadoAnterior;
+      } else {
+        // A preferência de modalidades mudou: começa um ciclo novo só com as modalidades atuais.
+        estado = await novoEstadoAsync(banco);
+        log(
+          `[preferencia] modalidades mudaram de [${modalidadesAntes.join(",")}] para [${modalidadesAgora.join(",")}]; iniciando novo ciclo`,
+        );
+      }
     } else {
       estado = await novoEstadoAsync(banco);
     }
@@ -232,9 +261,9 @@ async function principal(): Promise<number> {
   }
 
   async function novoEstadoAsync(base: ClienteBanco): Promise<Estado> {
-    // UFs dos perfis de busca ativos
-    const perfis = exigir<Array<{ estados: string[] | null }>>(
-      await base.from("search_profiles").select("estados").eq("ativo", true),
+    // UFs e modalidades preferidas dos perfis de busca ativos
+    const perfis = exigir<Array<{ estados: string[] | null; pesos: unknown }>>(
+      await base.from("search_profiles").select("estados, pesos").eq("ativo", true),
       "consultar perfis ativos",
     );
     const ufs = [...new Set(perfis.flatMap((p) => p.estados ?? []).map((u) => String(u).toUpperCase()))].sort();
@@ -287,7 +316,10 @@ async function principal(): Promise<number> {
     if (inicioPublicacao > hoje) inicioPublicacao = hoje;
     const diasPublicacao = diasEntre(inicioPublicacao, hoje);
 
-    const modalidades = modalidadesDoAmbiente();
+    const modalidadesPreferidas = [
+      ...new Set(perfis.flatMap((p) => lerPreferencias(p.pesos).modalidades)),
+    ];
+    const modalidades = modalidadesDoAmbiente(modalidadesPreferidas);
     if (modalidades.length === 0) throw new Error("PNCP_MODALIDADES não contém modalidades válidas.");
 
     const publicacao: Record<string, ProgressoCombo> = {};

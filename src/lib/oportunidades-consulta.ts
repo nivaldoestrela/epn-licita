@@ -1,6 +1,7 @@
 // Consultas da central de oportunidades e da exportação (somente servidor).
 // A central é montada a partir de opportunity_matches: uma linha por oportunidade × perfil.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { lerPreferencias, MODALIDADES_PNCP } from "./perfis.ts";
 
 export const POR_PAGINA_CENTRAL = 25;
 const LIMITE_LISTA_IDS = 250;
@@ -178,6 +179,8 @@ type Preparo = {
   orgaoCnpjs: string[];
   idsFixos: string[] | null; // lista restrita (favoritos / decisão); null = sem restrição
   vazio: boolean;
+  modalidadesPreferidas: number[]; // preferência do perfil; vazio = todas
+  somenteComDocumentos: boolean; // preferência do perfil: só com documentos
 };
 
 function limparBusca(valor: string): string {
@@ -207,6 +210,10 @@ function aplicarFiltros(
   if (f.modalidade) {
     const n = Number(f.modalidade);
     if (Number.isFinite(n)) q = q.eq("opportunities.modalidade_id", n);
+  }
+  // Preferência do perfil (ex.: só Pregão Eletrônico): vale sempre na central e na exportação.
+  if (preparo.modalidadesPreferidas.length > 0) {
+    q = q.in("opportunities.modalidade_id", preparo.modalidadesPreferidas);
   }
   const orgao = limparBusca(f.orgao);
   if (orgao) {
@@ -394,6 +401,13 @@ async function preparar(
   const idsDocs = await idsComDocumentos(supabase);
   const orgaoCnpjs = await resolverOrgaoCnpjs(supabase, filtros.orgao);
 
+  const { data: perfilDados } = await supabase
+    .from("search_profiles")
+    .select("pesos")
+    .eq("id", filtros.perfil)
+    .maybeSingle();
+  const preferencias = lerPreferencias((perfilDados as { pesos?: unknown } | null)?.pesos);
+
   let idsFixos: string[] | null = null;
   let vazio = false;
   const filtrosIds: string[][] = [];
@@ -411,7 +425,19 @@ async function preparar(
     if (idsFixos.length === 0) vazio = true;
   }
 
-  return { preparo: { perfil: filtros.perfil, filtros, orgaoCnpjs, idsFixos, vazio }, idsDocs, apoio };
+  return {
+    preparo: {
+      perfil: filtros.perfil,
+      filtros,
+      orgaoCnpjs,
+      idsFixos,
+      vazio,
+      modalidadesPreferidas: preferencias.modalidades,
+      somenteComDocumentos: preferencias.somente_com_documentos,
+    },
+    idsDocs,
+    apoio,
+  };
 }
 
 export async function consultarCentral(
@@ -426,13 +452,16 @@ export async function consultarCentral(
   const { preparo, idsDocs, apoio } = await preparar(supabase, usuarioId, filtros);
   if (preparo.vazio) return { linhas: [], total: 0, pagina };
 
+  // Preferência "só com documentos" do perfil vale para qualquer filtro da tela.
+  const docsFiltro = preparo.somenteComDocumentos ? "com" : filtros.docs;
+
   const de = (pagina - 1) * porPagina;
   let brutas: LinhaBruta[] = [];
   let total = 0;
 
   const idsDocsSet = new Set(idsDocs);
 
-  if (filtros.docs === "sem" && idsDocs.length > LIMITE_LISTA_IDS) {
+  if (docsFiltro === "sem" && idsDocs.length > LIMITE_LISTA_IDS) {
     // Muitas oportunidades com documentos: filtra em memória mantendo a ordenação do banco.
     const leves: Array<{ id: string; opportunity_id: string }> = [];
     for (let inicio = 0; ; inicio += 1000) {
@@ -466,14 +495,14 @@ export async function consultarCentral(
     brutas = idsPagina.map((id) => porId.get(id)).filter((l): l is LinhaBruta => Boolean(l));
   } else {
     let select = SELECT_BASE;
-    if (filtros.docs === "com") select = SELECT_COM_DOCS;
+    if (docsFiltro === "com") select = SELECT_COM_DOCS;
     let consulta = aplicarFiltros(
       supabase.from("opportunity_matches").select(select, { count: "exact" }),
       preparo,
     );
-    if (filtros.docs === "com") {
+    if (docsFiltro === "com") {
       consulta = consulta.in("opportunities.documents.status", ["novo", "baixado"]);
-    } else if (filtros.docs === "sem" && idsDocs.length > 0) {
+    } else if (docsFiltro === "sem" && idsDocs.length > 0) {
       consulta = consulta.not("opportunity_id", "in", `(${idsDocs.join(",")})`);
     }
     consulta = aplicarOrdem(consulta, filtros.ordem).range(de, de + porPagina - 1);
@@ -507,7 +536,8 @@ export async function exportarCentral(
   const idsDocsSet = new Set(idsDocs);
   const brutas: LinhaBruta[] = [];
 
-  const modoSemEmJs = filtros.docs === "sem" && idsDocs.length > LIMITE_LISTA_IDS;
+  const docsFiltro = preparo.somenteComDocumentos ? "com" : filtros.docs;
+  const modoSemEmJs = docsFiltro === "sem" && idsDocs.length > LIMITE_LISTA_IDS;
   if (modoSemEmJs) {
     for (let inicio = 0; ; inicio += 1000) {
       const consulta = aplicarOrdem(
@@ -524,15 +554,15 @@ export async function exportarCentral(
     }
   } else {
     let select = SELECT_BASE;
-    if (filtros.docs === "com") select = SELECT_COM_DOCS;
+    if (docsFiltro === "com") select = SELECT_COM_DOCS;
     for (let inicio = 0; ; inicio += 1000) {
       let consulta = aplicarFiltros(
         supabase.from("opportunity_matches").select(select),
         preparo,
       );
-      if (filtros.docs === "com") {
+      if (docsFiltro === "com") {
         consulta = consulta.in("opportunities.documents.status", ["novo", "baixado"]);
-      } else if (filtros.docs === "sem" && idsDocs.length > 0) {
+      } else if (docsFiltro === "sem" && idsDocs.length > 0) {
         consulta = consulta.not("opportunity_id", "in", `(${idsDocs.join(",")})`);
       }
       consulta = aplicarOrdem(consulta, filtros.ordem).range(inicio, inicio + 999);
@@ -567,9 +597,4 @@ export const ROTULOS_DECISAO: Record<string, string> = {
   descartar: "Descartar",
 };
 
-export const MODALIDADES_COLETA = [
-  { id: "4", nome: "Concorrência Eletrônica" },
-  { id: "6", nome: "Pregão Eletrônico" },
-  { id: "7", nome: "Pregão Presencial" },
-  { id: "8", nome: "Dispensa" },
-];
+export const MODALIDADES_COLETA = MODALIDADES_PNCP.map((m) => ({ id: String(m.id), nome: m.nome }));

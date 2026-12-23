@@ -6,6 +6,14 @@ export type LimiaresPerfil = {
   nivel_b: number;
 };
 
+// Preferência do perfil: modalidades do PNCP (códigos; vazio = todas) e se a
+// central/coleta devem considerar só oportunidades com documentos do edital.
+// Fica guardada dentro de search_profiles.pesos.preferencias (jsonb editável).
+export type PreferenciasPerfil = {
+  modalidades: number[];
+  somente_com_documentos: boolean;
+};
+
 export type PesosPerfil = {
   palavras_chave: number;
   contexto_semantico: number;
@@ -16,7 +24,33 @@ export type PesosPerfil = {
   aderencia: number;
   palavra_negativa: number;
   limiares: LimiaresPerfil;
+  preferencias?: PreferenciasPerfil;
 };
+
+export const MODALIDADES_PNCP = [
+  { id: 4, nome: "Concorrência Eletrônica" },
+  { id: 6, nome: "Pregão Eletrônico" },
+  { id: 7, nome: "Pregão Presencial" },
+  { id: 8, nome: "Dispensa" },
+] as const;
+
+// Lê as preferências do jsonb pesos com valores seguros (códigos de 1 a 20).
+export function lerPreferencias(pesos: unknown): PreferenciasPerfil {
+  const bruto = (pesos ?? {}) as {
+    preferencias?: { modalidades?: unknown; somente_com_documentos?: unknown };
+  };
+  const p = bruto.preferencias ?? {};
+  const modalidades = Array.isArray(p.modalidades)
+    ? [
+        ...new Set(
+          p.modalidades
+            .map((n) => Number(n))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 20),
+        ),
+      ].sort((a, b) => a - b)
+    : [];
+  return { modalidades, somente_com_documentos: p.somente_com_documentos === true };
+}
 
 export type SearchProfile = {
   id: string;

@@ -3,9 +3,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { formatarDataHora, formatarMoeda, formatarPontuacao, formatarData } from "@/lib/formato";
-import { UFS } from "@/lib/perfis";
+import { lerPreferencias, MODALIDADES_PNCP, UFS } from "@/lib/perfis";
 import {
-  MODALIDADES_COLETA,
   POR_PAGINA_CENTRAL,
   ROTULOS_DECISAO,
   ROTULOS_STATUS_ANALISE,
@@ -81,9 +80,9 @@ export default async function OportunidadesPage({
 
   const { data: perfisData } = await supabase
     .from("search_profiles")
-    .select("id, nome, ativo")
+    .select("id, nome, ativo, pesos")
     .order("criado_em", { ascending: true });
-  const perfis = (perfisData ?? []) as Array<{ id: string; nome: string; ativo: boolean }>;
+  const perfis = (perfisData ?? []) as Array<{ id: string; nome: string; ativo: boolean; pesos?: unknown }>;
 
   if (perfis.length === 0) {
     return (
@@ -106,6 +105,18 @@ export default async function OportunidadesPage({
   const perfilSelecionado =
     perfis.find((p) => p.id === filtrosRecebidos.perfil) ?? perfis.find((p) => p.ativo) ?? perfis[0];
   const filtros: FiltrosCentral = { ...filtrosRecebidos, perfil: perfilSelecionado.id };
+  const preferencias = lerPreferencias(perfilSelecionado.pesos);
+  // Ajusta os filtros visíveis à preferência do perfil (modalidades e documentos).
+  if (preferencias.modalidades.length > 0) {
+    const codigo = Number(filtros.modalidade);
+    if (filtros.modalidade && !preferencias.modalidades.includes(codigo)) filtros.modalidade = "";
+  }
+  if (preferencias.somente_com_documentos) filtros.docs = "com";
+  const modalidadesDisponiveis =
+    preferencias.modalidades.length > 0
+      ? MODALIDADES_PNCP.filter((m) => preferencias.modalidades.includes(m.id))
+      : MODALIDADES_PNCP;
+  const nomeModalidadesPreferidas = modalidadesDisponiveis.map((m) => m.nome).join(", ");
 
   let linhas: Awaited<ReturnType<typeof consultarCentral>>["linhas"] = [];
   let total = 0;
@@ -179,8 +190,8 @@ export default async function OportunidadesPage({
           {campo("Município", "municipio", filtros.municipio, { placeholder: "nome do município" })}
           {campo("Modalidade", "modalidade", filtros.modalidade, {
             opcoes: [
-              { valor: "", rotulo: "Todas" },
-              ...MODALIDADES_COLETA.map((m) => ({ valor: m.id, rotulo: m.nome })),
+              { valor: "", rotulo: preferencias.modalidades.length > 0 ? "Todas da preferência" : "Todas" },
+              ...modalidadesDisponiveis.map((m) => ({ valor: String(m.id), rotulo: m.nome })),
             ],
           })}
           {campo("Órgão (CNPJ ou razão social)", "orgao", filtros.orgao, { placeholder: "ex.: prefeitura, 12345..." })}
@@ -194,11 +205,13 @@ export default async function OportunidadesPage({
           {campo("Encerramento até", "enc_ate", filtros.encAte, { tipo: "date" })}
           {campo("Situação", "situacao", filtros.situacao, { placeholder: "ex.: Divulgada" })}
           {campo("Documentos", "docs", filtros.docs, {
-            opcoes: [
-              { valor: "", rotulo: "Todos" },
-              { valor: "com", rotulo: "Com documentos" },
-              { valor: "sem", rotulo: "Sem documentos" },
-            ],
+            opcoes: preferencias.somente_com_documentos
+              ? [{ valor: "com", rotulo: "Com documentos" }]
+              : [
+                  { valor: "", rotulo: "Todos" },
+                  { valor: "com", rotulo: "Com documentos" },
+                  { valor: "sem", rotulo: "Sem documentos" },
+                ],
           })}
           {campo("Decisão", "decisao", filtros.decisao, {
             opcoes: [
@@ -238,6 +251,16 @@ export default async function OportunidadesPage({
             Limpar filtros
           </Link>
         </div>
+        {preferencias.modalidades.length > 0 || preferencias.somente_com_documentos ? (
+          <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            Preferência do perfil:{" "}
+            {preferencias.modalidades.length > 0 ? nomeModalidadesPreferidas : "todas as modalidades"}
+            {preferencias.somente_com_documentos ? " · somente oportunidades com documentos" : ""}.{" "}
+            <Link href="/perfil" className="font-semibold text-petrol-700 underline underline-offset-4">
+              Alterar em Perfis de busca
+            </Link>
+          </p>
+        ) : null}
       </form>
 
       {erro ? (

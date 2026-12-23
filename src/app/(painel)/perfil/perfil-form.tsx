@@ -2,6 +2,8 @@
 
 import { useActionState, useState } from "react";
 import {
+  lerPreferencias,
+  MODALIDADES_PNCP,
   ROTULOS_ABRANGENCIA,
   ROTULOS_PRODUTOS_SERVICOS,
   UFS,
@@ -64,6 +66,7 @@ export function PerfilForm({ perfil }: { perfil: SearchProfile }) {
   }
 
   const pesos = perfil.pesos ?? {};
+  const preferencias = lerPreferencias(pesos);
 
   return (
     <form action={formAction} className="space-y-8">
@@ -155,6 +158,40 @@ export function PerfilForm({ perfil }: { perfil: SearchProfile }) {
             Perfil ativo para filtragem
           </label>
         </div>
+      </fieldset>
+
+      <fieldset className="space-y-4">
+        <legend className="text-sm font-extrabold text-navy-900">Preferências de oportunidades</legend>
+        <div>
+          <p className={labelClass}>Modalidades de interesse</p>
+          <div className="mt-2 flex flex-wrap gap-3">
+            {MODALIDADES_PNCP.map((m) => (
+              <label key={m.id} className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  name="modalidades"
+                  value={m.id}
+                  defaultChecked={preferencias.modalidades.includes(m.id)}
+                  className="size-4 rounded border-slate-300 accent-teal-600"
+                />
+                {m.nome}
+              </label>
+            ))}
+          </div>
+          <p className={hintClass}>
+            Marque as modalidades que quer ver na central e coletar. Nenhuma marcada = todas. A
+            coleta de documentos também segue as modalidades marcadas.
+          </p>
+        </div>
+        <label className="flex items-center gap-2.5 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            name="somente_com_documentos"
+            defaultChecked={preferencias.somente_com_documentos}
+            className="size-4 rounded border-slate-300 accent-teal-600"
+          />
+          Mostrar só oportunidades com documentos do edital
+        </label>
       </fieldset>
 
       <fieldset className="space-y-4">

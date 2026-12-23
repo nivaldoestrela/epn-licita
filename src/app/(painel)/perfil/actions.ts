@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { criarClienteServico, recalcularPerfil } from "@/lib/matches";
 import {
   dividirLista,
+  MODALIDADES_PNCP,
   PESOS_PADRAO,
   type Abrangencia,
   type PesosPerfil,
@@ -71,6 +72,16 @@ export async function atualizarPerfil(
   };
   const limiaresAtuais = { ...PESOS_PADRAO.limiares, ...(pesosAtuais.limiares ?? {}) };
 
+  const codigosValidos = MODALIDADES_PNCP.map((m) => m.id) as number[];
+  const modalidadesPreferidas = [
+    ...new Set(
+      formData
+        .getAll("modalidades")
+        .map((valor) => Number(valor))
+        .filter((n) => codigosValidos.includes(n)),
+    ),
+  ].sort((a, b) => a - b);
+
   const pesos: PesosPerfil = {
     palavras_chave: peso(formData.get("peso_palavras_chave"), pesosAtuais.palavras_chave),
     contexto_semantico: peso(formData.get("peso_contexto_semantico"), pesosAtuais.contexto_semantico),
@@ -83,6 +94,10 @@ export async function atualizarPerfil(
     limiares: {
       nivel_a: limiar(formData.get("limiar_a"), limiaresAtuais.nivel_a),
       nivel_b: limiar(formData.get("limiar_b"), limiaresAtuais.nivel_b),
+    },
+    preferencias: {
+      modalidades: modalidadesPreferidas,
+      somente_com_documentos: formData.get("somente_com_documentos") === "on",
     },
   };
 
