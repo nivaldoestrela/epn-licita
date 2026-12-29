@@ -52,6 +52,16 @@ export function dataSp(data: Date = new Date()): string {
   }).format(data);
 }
 
+// Hora atual (0 a 23) no fuso America/Sao_Paulo.
+export function horaSp(data: Date = new Date()): number {
+  const hora = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    hour12: false,
+  }).format(data);
+  return Number(hora);
+}
+
 export function somarDias(dataYmd: string, dias: number): string {
   const [ano, mes, dia] = dataYmd.split("-").map(Number);
   const dt = new Date(Date.UTC(ano, mes - 1, dia + dias));

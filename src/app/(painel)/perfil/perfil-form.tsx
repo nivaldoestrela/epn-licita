@@ -180,7 +180,8 @@ export function PerfilForm({ perfil }: { perfil: SearchProfile }) {
           </div>
           <p className={hintClass}>
             Marque as modalidades que quer ver na central e coletar. Nenhuma marcada = todas. A
-            coleta de documentos também segue as modalidades marcadas.
+            coleta de documentos também segue as modalidades marcadas. Menos modalidades = coleta
+            mais rápida e documentos mais cedo.
           </p>
         </div>
         <label className="flex items-center gap-2.5 text-sm text-slate-700">
@@ -191,6 +192,15 @@ export function PerfilForm({ perfil }: { perfil: SearchProfile }) {
             className="size-4 rounded border-slate-300 accent-teal-600"
           />
           Mostrar só oportunidades com documentos do edital
+        </label>
+        <label className="flex items-center gap-2.5 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            name="excluir_obras_servicos"
+            defaultChecked={preferencias.excluir_obras_servicos}
+            className="size-4 rounded border-slate-300 accent-teal-600"
+          />
+          Excluir obras e serviços (recomendado para perfil de produtos)
         </label>
       </fieldset>
 

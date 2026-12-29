@@ -10,9 +10,14 @@
 //   PNCP_MODALIDADES=4,6,7,8      modalidades coletadas (padrão: preferência dos perfis ativos;
 //                                 sem preferência, 4,6,7,8)
 //   PNCP_JANELA_DIAS=15           tamanho da janela do primeiro ciclo
-// Publicação é coletada um dia por vez (dataInicial = dataFinal = dia), filtrando
-// oportunidades adicionadas ao PNCP naquele dia; dias já concluídos não são relidos.
-//   PNCP_ORCAMENTO_MS=900000      tempo máximo por execução (15 min); retoma na próxima
+// Publicação é coletada um dia por vez (dataInicial = dataFinal = dia), no Brasil
+// inteiro numa única paginação por modalidade (a API leva ~15 s por página); o coletor
+// filtra no servidor as UFs dos perfis. Dias já concluídos não são relidos; o dia de
+// hoje só é marcado como concluído depois das 23h (horário de Brasília), quando a coleta
+// agendada das 23h30 já encontrou tudo o que foi publicado no dia.
+// Documentos são buscados para as oportunidades relevantes (nível A ou B em algum perfil).
+// A etapa de alterações (atualização) só roda com PNCP_ATUALIZAR=1.
+//   PNCP_ORCAMENTO_MS=4800000     tempo máximo por execução (80 min); retoma na próxima
 //   PNCP_INTERVALO_MS=3000        pausa mínima entre requisições ao PNCP
 //   PNCP_ORIGEM=manual|cron       origem registrada em sync_runs
 //   PNCP_BASE_CONSULTA / PNCP_BASE_PNCP  URLs base (padrão: as oficiais)
@@ -20,8 +25,9 @@
 import { carregarEnvLocal, numeroEnv } from "./config.ts";
 import { criarClienteBanco, exigir, type ClienteBanco } from "./banco.ts";
 import { ClientePncp, OrcamentoEsgotado, type ItemArquivo, type ItemPncp, type RespostaLista } from "./pncp.ts";
-import { recalcularPerfisSemMatches, recalcularPontuacoes } from "../../src/lib/matches.ts";
+import { recalcularPerfisSemMatches } from "../../src/lib/matches.ts";
 import { lerPreferencias } from "../../src/lib/perfis.ts";
+import { pontuarOportunidade, type PerfilPontuacao } from "../../src/lib/pontuacao.ts";
 import { CATEGORIAS_PRIORITARIAS } from "../../src/lib/documentos.ts";
 import { gerarNotificacoesDaExecucao } from "../../src/lib/notificacoes.ts";
 import { CopiaDocumentos, type DocumentoCopiavel } from "./armazenamento.ts";
@@ -31,6 +37,7 @@ import {
   dataSp,
   diaDaPublicacao,
   hashDocumento,
+  horaSp,
   hashOportunidade,
   isoAgora,
   mapearOportunidade,
@@ -42,7 +49,7 @@ import {
 
 carregarEnvLocal();
 
-const ORCAMENTO_MS = numeroEnv("PNCP_ORCAMENTO_MS", 15 * 60 * 1000);
+const ORCAMENTO_MS = numeroEnv("PNCP_ORCAMENTO_MS", 80 * 60 * 1000);
 const INTERVALO_MS = numeroEnv("PNCP_INTERVALO_MS", 3000);
 const JANELA_DIAS = Math.trunc(numeroEnv("PNCP_JANELA_DIAS", 15));
 const TAMANHO_PAGINA = 50; // máximo aceito pela API (100+ retorna HTTP 400)
@@ -62,6 +69,19 @@ function modalidadesDoAmbiente(preferidas: number[] = []): number[] {
   }
   if (preferidas.length > 0) return [...new Set(preferidas)].sort((a, b) => a - b);
   return [4, 6, 7, 8];
+}
+
+type PerfilAtivo = PerfilPontuacao & { id: string };
+
+const CAMPOS_PERFIL_PONTUACAO =
+  "id, produtos_servicos, nicho, segmentos, palavras_chave, palavras_negativas, cnaes, catmat, catser, estados, municipios, abrangencia, valor_min, valor_max, pesos";
+
+// Perfis ativos usados para pontuar já na coleta (define o que é relevante para o ramo).
+async function carregarPerfisAtivos(base: ClienteBanco): Promise<PerfilAtivo[]> {
+  return exigir<PerfilAtivo[]>(
+    await base.from("search_profiles").select(CAMPOS_PERFIL_PONTUACAO).eq("ativo", true),
+    "consultar perfis ativos para pontuação",
+  );
 }
 
 // Modalidades preferidas pelos perfis de busca ativos (união).
@@ -87,6 +107,8 @@ type ProgressoCombo = {
 type Etapa = "publicacao" | "atualizacao" | "documentos" | "concluida";
 
 type Estado = {
+  // versão 2: publicação coletada no Brasil inteiro por modalidade/dia (chave "m:dia").
+  versao?: number;
   em_andamento: boolean;
   etapa: Etapa;
   janela: { data_inicial: string; data_final: string };
@@ -131,8 +153,9 @@ function chaveCombo(modalidade: number, uf: string): string {
   return `${modalidade}:${uf}`;
 }
 
-function chaveComboDia(modalidade: number, uf: string, dia: string): string {
-  return `${modalidade}:${uf}:${dia}`;
+// Chave da publicação: uma por modalidade/dia (sem UF; o filtro de UF é local).
+function chavePub(modalidade: number, dia: string): string {
+  return `${modalidade}:${dia}`;
 }
 
 // Dias YYYY-MM-DD entre inicio e fim (inclusive), do mais recente para o mais antigo.
@@ -145,27 +168,34 @@ function diasEntre(inicio: string, fim: string): string[] {
   return dias;
 }
 
-// Estado antigo (publicação por janela) é convertido para o formato por dia.
-// Combo m:UF concluído antes cobria a janela inteira, então vale para todos os dias dela.
+// Estados anteriores (publicação por UF) são convertidos para o formato nacional por dia.
+// Um dia/modalidade só fica concluído quando todas as UFs terminaram; se ficou incompleto,
+// é relido no formato novo (sem duplicar oportunidades já gravadas).
 function normalizarEstado(det: Estado): Estado {
   const estado = structuredClone(det);
-  if (Array.isArray(estado.dias_publicacao) && estado.dias_publicacao.length > 0) {
+  if (estado.versao === 2) {
     if (estado.publicacao_ate === undefined) estado.publicacao_ate = null;
     return estado;
   }
-  const dias = diasEntre(estado.janela.data_inicial, estado.janela.data_final);
-  const antigo = estado.publicacao ?? {};
+  const dias =
+    Array.isArray(estado.dias_publicacao) && estado.dias_publicacao.length > 0
+      ? estado.dias_publicacao
+      : diasEntre(estado.janela.data_inicial, estado.janela.data_final);
+  const antigo = (estado.publicacao ?? {}) as Record<string, ProgressoCombo>;
+  const chaveAntiga = (m: number, uf: string, dia: string) => `${m}:${uf}:${dia}`;
   const novo: Record<string, ProgressoCombo> = {};
   for (const dia of dias) {
     for (const m of estado.modalidades) {
-      for (const uf of estado.ufs) {
-        novo[chaveComboDia(m, uf, dia)] = { concluido: antigo[chaveCombo(m, uf)]?.concluido === true };
-      }
+      const porUf = estado.ufs.length > 0 ? estado.ufs : [""];
+      novo[chavePub(m, dia)] = {
+        concluido: porUf.every((uf) => antigo[chaveAntiga(m, uf, dia)]?.concluido === true),
+      };
     }
   }
   estado.dias_publicacao = dias;
   estado.publicacao = novo;
-  estado.publicacao_ate = null;
+  if (estado.publicacao_ate === undefined) estado.publicacao_ate = null;
+  estado.versao = 2;
   return estado;
 }
 
@@ -197,6 +227,10 @@ async function principal(): Promise<number> {
   });
 
   const log = (linha: string) => console.log(linha);
+
+  // Perfis ativos: usados para pontuar já na coleta e decidir quais oportunidades
+  // do ramo entram na fila de documentos.
+  const perfisAtivos = await carregarPerfisAtivos(banco);
 
   // Cópia opcional dos documentos prioritários para o Storage grátis (Fase 6).
   // PNCP_STORAGE_COPIAR=0 desliga; PNCP_STORAGE_LIMITE_MB define o teto de uso (padrão 850 MB).
@@ -313,6 +347,11 @@ async function principal(): Promise<number> {
     const limiteJanela = somarDias(hoje, -(JANELA_DIAS - 1));
     let inicioPublicacao = publicacaoAte ? somarDias(publicacaoAte, 1) : limiteJanela;
     if (inicioPublicacao < limiteJanela) inicioPublicacao = limiteJanela;
+    // Recuperação de dias atrasados limitada aos últimos 3 dias (ontem, antes de ontem e
+    // hoje): evita gastar horas com dias antigos e deixa a coleta diária chegar aos
+    // documentos no mesmo ciclo.
+    const limiteRecuperacao = somarDias(hoje, -2);
+    if (inicioPublicacao < limiteRecuperacao) inicioPublicacao = limiteRecuperacao;
     if (inicioPublicacao > hoje) inicioPublicacao = hoje;
     const diasPublicacao = diasEntre(inicioPublicacao, hoje);
 
@@ -327,13 +366,14 @@ async function principal(): Promise<number> {
     for (const m of modalidades) {
       for (const uf of ufs) {
         atualizacao[chaveCombo(m, uf)] = { concluido: false };
-        for (const dia of diasPublicacao) {
-          publicacao[chaveComboDia(m, uf, dia)] = { concluido: false };
-        }
+      }
+      for (const dia of diasPublicacao) {
+        publicacao[chavePub(m, dia)] = { concluido: false };
       }
     }
 
     return {
+      versao: 2,
       em_andamento: true,
       etapa: "publicacao",
       janela: { data_inicial: dataInicial, data_final: hoje },
@@ -393,8 +433,6 @@ async function principal(): Promise<number> {
   const vistosPublicacao = new Set<string>();
   const vistosAtualizacao = new Set<string>();
   const filaSet = new Set<string>(estado.fila_docs);
-  // Oportunidades novas ou alteradas nesta execução: recebem pontuação no fim da execução.
-  const idsParaPontuar = new Set<string>();
   // Eventos desta execução que geram notificações internas (Fase 7) após a pontuação.
   const idsNovosParaNotificar = new Set<string>();
   const idsAlteradosParaNotificar = new Set<string>();
@@ -405,6 +443,49 @@ async function principal(): Promise<number> {
     errosCount += 1;
     if (estado.erros.length < LIMITE_ERROS_REGISTRADOS) estado.erros.push(mensagem);
     console.error(`[erro] ${mensagem}`);
+  }
+
+  // Pontua as oportunidades gravadas/atualizadas na hora e devolve os ids relevantes
+  // para o ramo do perfil (nível A ou B em algum perfil ativo). É esse conjunto que
+  // entra na fila de documentos.
+  async function gravarPontuacoes(
+    linhas: Array<{ id: string; row: Record<string, unknown> }>,
+  ): Promise<Set<string>> {
+    const relevantes = new Set<string>();
+    if (linhas.length === 0 || perfisAtivos.length === 0) return relevantes;
+    const agora = isoAgora();
+    const upserts: Array<Record<string, unknown>> = [];
+    for (const { id, row } of linhas) {
+      for (const perfil of perfisAtivos) {
+        const valor = row.valor_total_estimado;
+        const resultado = pontuarOportunidade(
+          {
+            objeto_compra: (row.objeto_compra as string | null) ?? null,
+            objeto_normalizado: (row.objeto_normalizado as string | null) ?? null,
+            uf: (row.uf as string | null) ?? null,
+            municipio: (row.municipio as string | null) ?? null,
+            valor_total_estimado: valor === null || valor === undefined ? null : Number(valor),
+          },
+          perfil,
+        );
+        upserts.push({
+          opportunity_id: id,
+          search_profile_id: perfil.id,
+          pontuacao: resultado.pontuacao,
+          nivel: resultado.nivel,
+          motivos: resultado.motivos,
+          calculado_em: agora,
+        });
+        if (resultado.nivel !== "C") relevantes.add(id);
+      }
+    }
+    for (let i = 0; i < upserts.length; i += 500) {
+      const r = await banco
+        .from("opportunity_matches")
+        .upsert(upserts.slice(i, i + 500), { onConflict: "opportunity_id,search_profile_id" });
+      if (r.error) registrarErro(`gravar pontuação: ${r.error.message}`);
+    }
+    return relevantes;
   }
 
   function enfileirarDocs(numeroControle: string): void {
@@ -477,9 +558,14 @@ async function principal(): Promise<number> {
       "buscar ids das novas oportunidades",
     );
     const idPorNumero = new Map(ids.map((i) => [i.numero_controle_pncp, i.id]));
-    for (const id of idPorNumero.values()) {
-      idsParaPontuar.add(id);
+    const linhasComId = linhas
+      .map((l) => ({ id: idPorNumero.get(String(l.numero_controle_pncp)) ?? "", row: l }))
+      .filter((x) => x.id);
+    const relevantes = await gravarPontuacoes(linhasComId);
+    for (const [numero, id] of idPorNumero) {
       idsNovosParaNotificar.add(id);
+      // Só vai para a fila de documentos o que casa com o ramo do perfil.
+      if (relevantes.has(id)) enfileirarDocs(numero);
     }
 
     const eventos = linhas
@@ -499,7 +585,6 @@ async function principal(): Promise<number> {
       const ev = await banco.from("opportunity_history").insert(eventos);
       if (ev.error) registrarErro(`inserir histórico (novo edital): ${ev.error.message}`);
     }
-    for (const l of linhas) enfileirarDocs(String(l.numero_controle_pncp));
   }
 
   async function atualizarExistente(
@@ -514,8 +599,9 @@ async function principal(): Promise<number> {
       .update({ ...row, ultima_alteracao_em: isoAgora() })
       .eq("id", existente.id);
     if (upd.error) throw new Error(`atualizar oportunidade ${existente.numero_controle_pncp}: ${upd.error.message}`);
-    idsParaPontuar.add(existente.id);
+    const relevantes = await gravarPontuacoes([{ id: existente.id, row }]);
     idsAlteradosParaNotificar.add(existente.id);
+    if (relevantes.has(existente.id)) enfileirarDocs(existente.numero_controle_pncp);
 
     const ev = await banco.from("opportunity_history").insert({
       opportunity_id: existente.id,
@@ -550,6 +636,9 @@ async function principal(): Promise<number> {
       if (!numero) continue;
       // Somente oportunidades adicionadas ao PNCP no dia deste combo.
       if (diaDaPublicacao(item.dataPublicacaoPncp) !== dia) continue;
+      // A consulta é nacional; ficam só as UFs dos perfis ativos.
+      const ufItem = textoOuNull(item.unidadeOrgao?.ufSigla)?.toUpperCase() ?? null;
+      if (estado.ufs.length > 0 && (!ufItem || !estado.ufs.includes(ufItem))) continue;
       if (porControle.has(numero)) continue;
       if (vistosPublicacao.has(numero)) continue;
       vistosPublicacao.add(numero);
@@ -583,7 +672,6 @@ async function principal(): Promise<number> {
       try {
         await atualizarExistente(existente, row, "publicacao");
         alterados += 1;
-        enfileirarDocs(existente.numero_controle_pncp);
       } catch (erro) {
         registrarErro(mensagemErro(erro));
       }
@@ -649,7 +737,6 @@ async function principal(): Promise<number> {
           await atualizarExistente(existente, { ...row, hash_conteudo: hash }, "atualizacao");
           alterados += 1;
         }
-        enfileirarDocs(numero);
       } catch (erro) {
         if (erro instanceof OrcamentoEsgotado) throw erro;
         registrarErro(`atualizacao ${numero}: ${mensagemErro(erro)}`);
@@ -664,14 +751,16 @@ async function principal(): Promise<number> {
     dia?: string,
   ): Promise<void> {
     const mapa = etapaLista === "publicacao" ? estado.publicacao : estado.atualizacao;
-    const chave = etapaLista === "publicacao" && dia ? chaveComboDia(modalidade, uf, dia) : chaveCombo(modalidade, uf);
+    const chave = etapaLista === "publicacao" && dia ? chavePub(modalidade, dia) : chaveCombo(modalidade, uf);
     const janela = etapaLista === "publicacao" && dia ? { data_inicial: dia, data_final: dia } : estado.janela;
+    // Publicação: consulta nacional (sem UF) e filtro local pelas UFs dos perfis.
+    const ufConsulta = etapaLista === "publicacao" ? undefined : uf;
     const prog = (mapa[chave] ??= { concluido: false });
 
     try {
       if (prog.total_paginas === undefined) {
         const resposta = await cliente.obterJson(
-          cliente.urlLista(etapaLista, janela, modalidade, uf, 1, TAMANHO_PAGINA),
+          cliente.urlLista(etapaLista, janela, modalidade, ufConsulta, 1, TAMANHO_PAGINA),
         );
         const total = totalPaginasDe(resposta);
         prog.total_paginas = total;
@@ -699,7 +788,7 @@ async function principal(): Promise<number> {
         if (Date.now() >= orcamentoFim) throw new OrcamentoEsgotado();
         const pagina = prog.proxima_pagina ?? 1;
         const resposta = await cliente.obterJson(
-          cliente.urlLista(etapaLista, janela, modalidade, uf, pagina, TAMANHO_PAGINA),
+          cliente.urlLista(etapaLista, janela, modalidade, ufConsulta, pagina, TAMANHO_PAGINA),
         );
         if (etapaLista === "publicacao" && dia) await processarPaginaPublicacao(itensDe(resposta), modalidade, dia);
         else await processarPaginaAtualizacao(itensDe(resposta), modalidade);
@@ -885,6 +974,70 @@ async function principal(): Promise<number> {
     }
   }
 
+  // Ajusta a fila de documentos ao ramo do perfil: remove o que não é nível A/B e coloca
+  // na frente da fila oportunidades relevantes que ainda não têm nenhum documento.
+  async function ajustarFilaDocumentos(): Promise<void> {
+    const relevantes = new Set<string>();
+    for (let de = 0; ; de += 1000) {
+      const r = await banco
+        .from("opportunity_matches")
+        .select("nivel, opportunities!inner(numero_controle_pncp)")
+        .in("nivel", ["A", "B"])
+        .order("opportunity_id", { ascending: true })
+        .range(de, de + 999);
+      if (r.error) throw new Error(`consultar oportunidades relevantes: ${r.error.message}`);
+      const linhas = (r.data ?? []) as unknown as Array<{
+        opportunities: { numero_controle_pncp: string };
+      }>;
+      for (const linha of linhas) relevantes.add(linha.opportunities.numero_controle_pncp);
+      if (linhas.length < 1000) break;
+    }
+
+    const antes = estado.fila_docs.length;
+    estado.fila_docs = estado.fila_docs.filter((numero) => relevantes.has(numero));
+    filaSet.clear();
+    for (const numero of estado.fila_docs) filaSet.add(numero);
+    if (estado.fila_docs.length !== antes) {
+      log(`[documentos] fila ajustada ao ramo do perfil: ${antes} → ${estado.fila_docs.length}`);
+    }
+
+    let adicionados = 0;
+    for (let de = 0; de < 2000 && adicionados < 400; de += 1000) {
+      const r = await banco
+        .from("opportunity_matches")
+        .select("opportunity_id, pontuacao, opportunities!inner(numero_controle_pncp)")
+        .in("nivel", ["A", "B"])
+        .order("pontuacao", { ascending: false })
+        .order("opportunity_id", { ascending: true })
+        .range(de, de + 999);
+      if (r.error) throw new Error(`consultar relevantes para documentos: ${r.error.message}`);
+      const linhas = (r.data ?? []) as unknown as Array<{
+        opportunity_id: string;
+        opportunities: { numero_controle_pncp: string };
+      }>;
+      if (linhas.length === 0) break;
+      const ids = [...new Set(linhas.map((l) => l.opportunity_id))];
+      const comDoc = new Set<string>();
+      for (let i = 0; i < ids.length; i += 100) {
+        const d = await banco.from("documents").select("opportunity_id").in("opportunity_id", ids.slice(i, i + 100));
+        for (const linha of (d.data ?? []) as Array<{ opportunity_id: string }>) comDoc.add(linha.opportunity_id);
+      }
+      for (const linha of linhas) {
+        if (adicionados >= 400) break;
+        if (comDoc.has(linha.opportunity_id)) continue;
+        const numero = linha.opportunities.numero_controle_pncp;
+        if (filaSet.has(numero)) continue;
+        enfileirarDocs(numero);
+        adicionados += 1;
+      }
+      if (linhas.length < 1000) break;
+    }
+    if (adicionados > 0) {
+      log(`[documentos] ${adicionados} oportunidade(s) relevante(s) sem documento entraram na fila`);
+    }
+    await salvarEstado(true);
+  }
+
   async function processarDocumentos(): Promise<void> {
     while (estado.fila_docs.length > 0) {
       if (Date.now() >= orcamentoFim) throw new OrcamentoEsgotado();
@@ -950,30 +1103,39 @@ async function principal(): Promise<number> {
     if (estado.etapa === "publicacao") {
       for (const dia of estado.dias_publicacao) {
         for (const m of estado.modalidades) {
-          for (const uf of estado.ufs) {
-            const prog = estado.publicacao[chaveComboDia(m, uf, dia)];
-            if (prog?.concluido || prog?.falhou) continue;
-            await processarCombo("publicacao", m, uf, dia);
-          }
+          const prog = estado.publicacao[chavePub(m, dia)];
+          if (prog?.concluido || prog?.falhou) continue;
+          await processarCombo("publicacao", m, "", dia);
         }
       }
       const faltam = Object.values(estado.publicacao).some((p) => !p.concluido);
       if (!faltam) {
-        // Hoje fica de fora: ainda pode receber novas oportunidades até o fim do dia.
+        // Hoje só é fechado depois das 23h (Brasília): a coleta agendada das 23h30 já
+        // encontrou o que foi publicado no dia; uma coleta manual de dia ainda aberto
+        // relê o dia na próxima execução.
         const hoje = dataSp();
+        const fecharHoje = horaSp() >= 23;
         let ate = estado.publicacao_ate;
         for (const dia of estado.dias_publicacao) {
-          if (dia >= hoje) continue;
+          if (dia > hoje) continue;
+          if (dia === hoje && !fecharHoje) continue;
           if (dia > (ate ?? "")) ate = dia;
         }
         estado.publicacao_ate = ate;
         estado.etapa = "atualizacao";
         await salvarEstado(true);
-        log("[etapa] publicação concluída; iniciando atualização");
+        log("[etapa] publicação concluída; iniciando próxima etapa");
       }
     }
 
-    // Etapa 2: atualização
+    // Etapa 2: atualização (opcional; desligada por padrão — a API leva ~15 s por página
+    // e a janela de alterações tem centenas de páginas por dia).
+    if (estado.etapa === "atualizacao" && process.env.PNCP_ATUALIZAR !== "1") {
+      estado.etapa = "documentos";
+      await salvarEstado(true);
+      log("[etapa] atualização desligada; indo para documentos");
+    }
+
     if (estado.etapa === "atualizacao") {
       for (const m of estado.modalidades) {
         for (const uf of estado.ufs) {
@@ -990,8 +1152,13 @@ async function principal(): Promise<number> {
       }
     }
 
-    // Etapa 3: documentos
+    // Etapa 3: documentos (somente oportunidades relevantes do ramo)
     if (estado.etapa === "documentos") {
+      try {
+        await ajustarFilaDocumentos();
+      } catch (erro) {
+        registrarErro(`ajustar fila de documentos: ${mensagemErro(erro)}`);
+      }
       await processarDocumentos();
       if (estado.fila_docs.length === 0) {
         estado.etapa = "concluida";
@@ -1013,10 +1180,6 @@ async function principal(): Promise<number> {
   // Roda mesmo quando o tempo do PNCP acabou: pontua as oportunidades novas/alteradas
   // desta execução e dá o cálculo completo a perfis ativos que ainda não têm matches.
   try {
-    if (idsParaPontuar.size > 0) {
-      const r = await recalcularPontuacoes(banco, { oportunidadeIds: [...idsParaPontuar] });
-      log(`[pontuacao] ${r.matches} matches gravados para ${r.oportunidades} oportunidade(s) e ${r.perfis} perfil(is) ativo(s)`);
-    }
     const semMatches = await recalcularPerfisSemMatches(banco);
     if (semMatches.matches > 0) {
       log(`[pontuacao] ${semMatches.perfis} perfil(is) sem matches: ${semMatches.matches} matches gravados`);

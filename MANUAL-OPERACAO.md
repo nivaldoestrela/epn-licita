@@ -4,7 +4,7 @@ O EPN Licita roda em três peças gratuitas:
 
 - **Vercel (plano Hobby)**: hospeda o site e as rotas do servidor.
 - **Supabase (plano Free)**: banco, login e Storage.
-- **GitHub Actions**: executa o coletor do PNCP de segunda a sexta às 23h30 (Brasília) e no botão "Atualizar agora".
+- **GitHub Actions**: executa o coletor do PNCP todos os dias às 23h30 (Brasília) e no botão "Atualizar agora".
 
 A IA documental (Google Gemini) só roda quando o usuário clica em "Analisar com IA" na ficha e confirma. Não há serviço pago.
 
@@ -48,16 +48,16 @@ Sem `GEMINI_API_KEY` o site funciona; a ficha só mostra o aviso de que a IA nã
 
 ## 3. Rotina diária
 
-- **Coleta automática**: GitHub Actions → workflow "Coletor PNCP", segunda a sexta às 23h30 de Brasília (`30 2 * * 2-6` em UTC). Cada execução grava início, fim, duração e resultado na página **Atualizações**.
+- **Coleta automática**: GitHub Actions → workflow "Coletor PNCP", todos os dias às 23h30 de Brasília (`30 2 * * *` em UTC). Cada execução traz o que foi publicado no PNCP naquele dia e grava início, fim, duração e resultado na página **Atualizações**.
 - **Coleta manual**: botão **Atualizar agora** no painel.
 - **IA documental**: só pelo botão "Analisar com IA" na ficha, com confirmação de custo zero.
 - **Novos usuários**: crie pelo painel do Supabase (Authentication → Users). O site não tem cadastro aberto.
 
 ## 4. Limites grátis e o que fazer
 
-- **Supabase Free pausa após 7 dias sem uso.** A coleta de segunda a sexta mantém o banco ativo. Se pausar, entre no painel do Supabase e clique em **Restore**; o site volta a funcionar sem mudar código.
+- **Supabase Free pausa após 7 dias sem uso.** A coleta diária mantém o banco ativo. Se pausar, entre no painel do Supabase e clique em **Restore**; o site volta a funcionar sem mudar código.
 - **Supabase Free**: 500 MB de banco e 1 GB de Storage. A cópia local de documentos para no teto de `PNCP_STORAGE_LIMITE_MB` (padrão 850 MB); o download oficial do PNCP continua funcionando.
-- **GitHub Actions**: grátis em repositório público. O coletor tem teto de 15 minutos (`PNCP_ORCAMENTO_MS`) e limite de 30 minutos no workflow.
+- **GitHub Actions**: grátis em repositório público. O coletor tem teto de 80 minutos (`PNCP_ORCAMENTO_MS`) e limite de 100 minutos no workflow; se não terminar, continua na execução seguinte.
 - **Vercel Hobby**: funções podem rodar até 300 s; a análise de IA e o ZIP têm teto de 60 s. O plano Hobby é para uso não comercial; se o uso for comercial, avalie o plano pago ou outra hospedagem.
 - **Gemini**: camada gratuita. Se o limite acabar, a ficha mostra a mensagem do provedor e deixa tentar de novo; nenhum serviço pago é acionado.
 

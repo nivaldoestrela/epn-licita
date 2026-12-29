@@ -2,6 +2,7 @@
 // A central é montada a partir de opportunity_matches: uma linha por oportunidade × perfil.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { lerPreferencias, MODALIDADES_PNCP } from "./perfis.ts";
+import { REGEX_OBRA_SERVICO_FONTE } from "./pontuacao.ts";
 
 export const POR_PAGINA_CENTRAL = 25;
 const LIMITE_LISTA_IDS = 250;
@@ -181,6 +182,7 @@ type Preparo = {
   vazio: boolean;
   modalidadesPreferidas: number[]; // preferência do perfil; vazio = todas
   somenteComDocumentos: boolean; // preferência do perfil: só com documentos
+  excluirObrasServicos: boolean; // perfil de produtos: esconde objetos de obra/serviço
 };
 
 function limparBusca(valor: string): string {
@@ -214,6 +216,10 @@ function aplicarFiltros(
   // Preferência do perfil (ex.: só Pregão Eletrônico): vale sempre na central e na exportação.
   if (preparo.modalidadesPreferidas.length > 0) {
     q = q.in("opportunities.modalidade_id", preparo.modalidadesPreferidas);
+  }
+  // Perfil de produtos (padrão): obras e serviços ficam fora da central e da exportação.
+  if (preparo.excluirObrasServicos) {
+    q = q.not("opportunities.objeto_normalizado", "imatch", REGEX_OBRA_SERVICO_FONTE);
   }
   const orgao = limparBusca(f.orgao);
   if (orgao) {
@@ -403,10 +409,12 @@ async function preparar(
 
   const { data: perfilDados } = await supabase
     .from("search_profiles")
-    .select("pesos")
+    .select("pesos, produtos_servicos")
     .eq("id", filtros.perfil)
     .maybeSingle();
-  const preferencias = lerPreferencias((perfilDados as { pesos?: unknown } | null)?.pesos);
+  const perfilLinha = perfilDados as { pesos?: unknown; produtos_servicos?: string } | null;
+  const preferencias = lerPreferencias(perfilLinha?.pesos);
+  const perfilProdutos = (perfilLinha?.produtos_servicos ?? "produtos") === "produtos";
 
   let idsFixos: string[] | null = null;
   let vazio = false;
@@ -434,6 +442,7 @@ async function preparar(
       vazio,
       modalidadesPreferidas: preferencias.modalidades,
       somenteComDocumentos: preferencias.somente_com_documentos,
+      excluirObrasServicos: perfilProdutos && preferencias.excluir_obras_servicos,
     },
     idsDocs,
     apoio,

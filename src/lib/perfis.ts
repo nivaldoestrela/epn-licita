@@ -6,12 +6,14 @@ export type LimiaresPerfil = {
   nivel_b: number;
 };
 
-// Preferência do perfil: modalidades do PNCP (códigos; vazio = todas) e se a
-// central/coleta devem considerar só oportunidades com documentos do edital.
+// Preferência do perfil: modalidades do PNCP (códigos; vazio = todas), se a
+// central/coleta devem considerar só oportunidades com documentos do edital e se
+// objetos de obra/serviço ficam fora quando a oferta é de produtos.
 // Fica guardada dentro de search_profiles.pesos.preferencias (jsonb editável).
 export type PreferenciasPerfil = {
   modalidades: number[];
   somente_com_documentos: boolean;
+  excluir_obras_servicos: boolean;
 };
 
 export type PesosPerfil = {
@@ -37,7 +39,11 @@ export const MODALIDADES_PNCP = [
 // Lê as preferências do jsonb pesos com valores seguros (códigos de 1 a 20).
 export function lerPreferencias(pesos: unknown): PreferenciasPerfil {
   const bruto = (pesos ?? {}) as {
-    preferencias?: { modalidades?: unknown; somente_com_documentos?: unknown };
+    preferencias?: {
+      modalidades?: unknown;
+      somente_com_documentos?: unknown;
+      excluir_obras_servicos?: unknown;
+    };
   };
   const p = bruto.preferencias ?? {};
   const modalidades = Array.isArray(p.modalidades)
@@ -49,7 +55,12 @@ export function lerPreferencias(pesos: unknown): PreferenciasPerfil {
         ),
       ].sort((a, b) => a - b)
     : [];
-  return { modalidades, somente_com_documentos: p.somente_com_documentos === true };
+  return {
+    modalidades,
+    somente_com_documentos: p.somente_com_documentos === true,
+    // Ligado por padrão: perfil de produtos não mostra obras nem serviços.
+    excluir_obras_servicos: p.excluir_obras_servicos !== false,
+  };
 }
 
 export type SearchProfile = {

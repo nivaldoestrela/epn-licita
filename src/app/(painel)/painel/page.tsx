@@ -138,12 +138,10 @@ function proximaColeta(): string {
   for (let i = 0; i < 8; i++) {
     const ymd = somarDiasYmd(hoje, i);
     const [a, m, d] = ymd.split("-").map(Number);
-    const diaSemana = new Date(Date.UTC(a, m - 1, d)).getUTCDay();
-    if (diaSemana === 0 || diaSemana === 6) continue;
     if (i === 0 && hora * 60 + minuto >= 23 * 60 + 30) continue;
     return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")} às 23h30 (Brasília)`;
   }
-  return "segunda a sexta às 23h30 (Brasília)";
+  return "todos os dias às 23h30 (Brasília)";
 }
 
 export default async function PainelPage({
@@ -410,7 +408,7 @@ export default async function PainelPage({
         {ultima && (ultima.em_andamento === "true" || ultima.status !== "sucesso")
           ? `a execução atual ficou na etapa ${ultima.etapa ?? "em andamento"}; a próxima coleta retoma desse ponto. `
           : ""}
-        Coleta automática de segunda a sexta às 23h30 (Brasília). Próxima coleta: {proximaColeta()}.
+        Coleta automática todos os dias às 23h30 (Brasília). Próxima coleta: {proximaColeta()}.
       </p>
 
       <div className="grid gap-4 md:grid-cols-2">

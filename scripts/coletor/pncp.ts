@@ -185,7 +185,7 @@ export class ClientePncp {
     tipo: "publicacao" | "atualizacao",
     janela: { data_inicial: string; data_final: string },
     modalidade: number,
-    uf: string,
+    uf: string | undefined,
     pagina: number,
     tamanhoPagina: number,
   ): string {
@@ -193,10 +193,13 @@ export class ClientePncp {
       dataInicial: janela.data_inicial.replace(/-/g, ""),
       dataFinal: janela.data_final.replace(/-/g, ""),
       codigoModalidadeContratacao: String(modalidade),
-      uf,
       pagina: String(pagina),
       tamanhoPagina: String(tamanhoPagina),
     });
+    // Sem UF: a consulta traz o Brasil inteiro numa única paginação e o coletor
+    // filtra as UFs dos perfis no servidor (a API leva ~15 s por página e a UF não
+    // reduz o tempo total). Com UF, o parâmetro vai explícito (etapa de atualização).
+    if (uf) params.set("uf", uf);
     return `${this.baseConsulta}/v1/contratacoes/${tipo}?${params.toString()}`;
   }
 

@@ -1,11 +1,11 @@
 name: Coletor PNCP
 
-# Agendamento: segunda a sexta às 23:30 em America/Sao_Paulo.
-# Em UTC isso é 02:30 do dia seguinte (terça a sábado), por isso "30 2 * * 2-6".
+# Agendamento: todos os dias às 23:30 em America/Sao_Paulo.
+# Em UTC isso é 02:30 do dia seguinte, por isso "30 2 * * *".
 # O botão "Atualizar agora" do painel dispara o mesmo workflow via workflow_dispatch.
 on:
   schedule:
-    - cron: "30 2 * * 2-6"
+    - cron: "30 2 * * *"
   workflow_dispatch:
 
 # Uma execução por vez: se já houver uma rodando, a próxima espera na fila.
@@ -19,7 +19,7 @@ permissions:
 jobs:
   coletar:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 100
     steps:
       - name: Baixar o código
         uses: actions/checkout@v4
@@ -39,5 +39,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PNCP_ORIGEM: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}
-          PNCP_ORCAMENTO_MS: "900000"
+          # 80 minutos de orçamento: a API do PNCP leva ~15 s por página e um dia
+          # inteiro de publicações (todas as modalidades) precisa de ~50 min.
+          PNCP_ORCAMENTO_MS: "4800000"
         run: npm run coletor

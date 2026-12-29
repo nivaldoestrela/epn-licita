@@ -98,6 +98,7 @@ export async function atualizarPerfil(
     preferencias: {
       modalidades: modalidadesPreferidas,
       somente_com_documentos: formData.get("somente_com_documentos") === "on",
+      excluir_obras_servicos: formData.get("excluir_obras_servicos") === "on",
     },
   };
 

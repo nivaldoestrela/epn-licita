@@ -65,12 +65,24 @@ const GRUPOS_SINONIMOS: string[][] = [
   ["software", "licenca", "sistema", "aplicativo"],
 ];
 
-// Termos que indicam objeto de serviço (usados para penalizar o perfil de produtos).
-const TERMOS_SERVICO = [
-  "manutencao", "locacao", "reforma", "limpeza", "vigilancia", "mao de obra",
-  "consultoria", "treinamento", "obra", "servico de", "servicos de", "prestacao de servico",
-  "suporte tecnico", "assistencia tecnica",
-];
+// Termos que indicam objeto de obra ou serviço (texto já normalizado: sem acento, minúsculo).
+// Perfil de produtos exclui esses objetos da pontuação e da central.
+// A mesma expressão é usada como filtro no banco (oportunidades-consulta.ts).
+export const REGEX_OBRA_SERVICO_FONTE =
+  "(^|[^a-z])(obras?|reformas?|construcao|pavimentacao|drenagem|terraplenagem|alvenaria|edificacao|servicos?|terceirizacao|consultoria|assessoria|treinamento|vigilancia|limpeza|engenharia|manutencao|locacao)([^a-z]|$)";
+
+const REGEX_OBRA_SERVICO = new RegExp(REGEX_OBRA_SERVICO_FONTE, "i");
+
+// Retorna o termo encontrado quando o objeto indica obra ou serviço; senão, null.
+export function termoObraOuServico(texto: string | null | undefined): string | null {
+  const normalizado = normalizarTexto(texto);
+  if (!normalizado) return null;
+  const achado = REGEX_OBRA_SERVICO.exec(normalizado);
+  return achado ? achado[2] : null;
+}
+
+// Termos de serviço mantidos para o motivo de aderência (perfil de produtos).
+const TERMOS_SERVICO = ["manutencao", "locacao", "reforma", "obra", "servicos"];
 
 const formatoMoeda = new Intl.NumberFormat("pt-BR", {
   style: "currency",
@@ -344,6 +356,15 @@ export function pontuarOportunidade(
   // ---- 7. Aderência do objeto (produto x serviço) ----------------------------
   const oferta = perfil.produtos_servicos;
   if (oferta === "produtos") {
+    // Objeto de obra ou serviço não é oportunidade de fornecimento de produtos:
+    // pontuação zero (nível C) com motivo explícito. A central também filtra esses objetos.
+    const obraServico = termoObraOuServico(objeto);
+    if (obraServico) {
+      motivos.push(
+        `Excluído: objeto de obra/serviço ("${obraServico}"); perfil é de produtos`,
+      );
+      return { pontuacao: 0, nivel: "C", motivos };
+    }
     const servico = TERMOS_SERVICO.find((termo) => acharTermo(tokensObjeto, termo) > 0);
     if (servico) {
       avaliados.push({ peso: pesos.aderencia, proporcao: 0 });
